@@ -75,7 +75,7 @@ function switchScreen(screenId) {
     };
     elements.pageTitle.textContent = titles[screenId] || 'Basketball Analysis';
     state.currentScreen = screenId;
-    if (screenId === 'dashboard' && state.results) loadDashboardData();
+    if (screenId === 'dashboard' && state.results) loadReports();
 }
 
 // =============================================================================
@@ -221,12 +221,12 @@ function showModelSelector() {
     if (teamConfig) teamConfig.classList.remove('hidden');
 
     if (!state.models || state.models.length === 0) {
-        elements.modelGrid.innerHTML = '<div class="model-none"><i class="fas fa-exclamation-circle"></i> No model files found in models/weights/</div>';
+        elements.modelGrid.innerHTML = '<div class="model-none"><i class="fas fa-exclamation-circle"></i> No model weights found. The trained weights are private: put your own .pt files in models/weights/ and reload.</div>';
         return;
     }
 
     elements.modelGrid.innerHTML = state.models.map((m, i) => `
-        <div class="model-card ${i === 0 ? 'selected' : ''}" onclick="selectModel(this,'${m.path}')" data-path="${m.path}">
+        <div class="model-card ${i === 0 ? 'selected' : ''}" onclick="selectModel(this)" data-path="${escHtml(m.path)}">
             <div class="model-card-icon"><i class="fas fa-brain"></i></div>
             <div class="model-card-info">
                 <span class="model-card-name" title="${m.filename}">${m.name}</span>
@@ -239,10 +239,10 @@ function showModelSelector() {
     if (state.models.length > 0) state.selectedModel = state.models[0].path;
 }
 
-function selectModel(card, path) {
+function selectModel(card) {
     document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));
     card.classList.add('selected');
-    state.selectedModel = path;
+    state.selectedModel = card.dataset.path;
 }
 
 // =============================================================================
@@ -398,6 +398,17 @@ function startStatusPolling() {
             updateOverlay(status);
             updateProgressUI(status);
 
+            if (!status.is_processing && status.error) {
+                clearInterval(state.statusInterval);
+                state.isProcessing = false;
+                updateProcessingStatus('idle');
+                hideOverlay();
+                elements.processBtn.disabled = false;
+                elements.processBtn.innerHTML = '<i class="fas fa-play"></i> Start Analysis';
+                alert('Analysis failed: ' + status.error);
+                return;
+            }
+
             if (!status.is_processing && status.has_results) {
                 clearInterval(state.statusInterval);
                 state.isProcessing = false;
@@ -405,8 +416,7 @@ function startStatusPolling() {
                 elements.processBtn.innerHTML = '<i class="fas fa-check"></i> Complete!';
                 state.results = await fetch('/results').then(r => r.json());
                 loadAllVideoSources();  // FIX 1: fresh sources for new video
-                loadPlayerStats();      // populate player stats sidebar panel
-                loadShotCounters();     // populate shot counter bar
+                loadReports();
                 showOverlayComplete();  // FIX 4: show completion
             }
         } catch (err) { console.error('Poll error:', err); }
@@ -457,43 +467,77 @@ function loadAllVideoSources() {
 // =============================================================================
 //  PLAYER STATISTICS (Tracking Tab Sidebar)
 // =============================================================================
-async function loadPlayerStats() {
-    try {
-        const data = await fetch('/analytics/player_stats').then(r => r.json());
-        const tbody = document.getElementById('playerStatsBody');
-        if (!tbody) return;
+// Shown wherever the analysis produced no value.
+const NO_DATA = '—';
 
-        const players = data.players || [];
-        if (players.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:12px;font-size:12px;color:var(--text-muted)">No player data available</td></tr>';
-            return;
-        }
-
-        tbody.innerHTML = players.map(p => {
-            // Determine team badge class
-            let badgeClass = 'ps-team-unknown';
-            let teamLabel  = p.team || '—';
-            const tLower   = teamLabel.toLowerCase();
-            if (tLower.includes('yellow') || tLower === 't1' || tLower === 'team 0') {
-                badgeClass = 'ps-team-0';
-            } else if (tLower.includes('blue') || tLower === 't2' || tLower === 'team 1') {
-                badgeClass = 'ps-team-1';
-            }
-            // Shorten long team names for the badge
-            if (teamLabel.length > 8) teamLabel = teamLabel.slice(0, 8);
-
-            return `<tr>
-                <td>${escHtml(p.id)}</td>
-                <td><span class="ps-team-badge ${badgeClass}">${escHtml(teamLabel)}</span></td>
-                <td class="dist-val">${p.distance}<span style="color:var(--text-muted);font-size:10px"> ${p.distance_unit}</span></td>
-                <td class="speed-val">${p.speed}<span style="color:var(--text-muted);font-size:10px"> ${p.speed_unit}</span></td>
-            </tr>`;
-        }).join('');
-    } catch (err) {
-        console.error('Player stats error:', err);
-    }
+function setText(id, value, suffix = '') {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value === null || value === undefined ? NO_DATA : `${value}${suffix}`;
 }
 
+function fetchReport(name) {
+    return fetch(`/analytics/${name}`).then(r => r.json()).catch(() => ({ available: false }));
+}
+
+function teamName(team) {
+    return team === 0 ? 'Yellow' : team === 1 ? 'Blue' : NO_DATA;
+}
+
+function playerTeam(label) {
+    const t = (label || '').toLowerCase();
+    if (t === 't1' || t === 'team 0') return 0;
+    if (t === 't2' || t === 'team 1') return 1;
+    return null;
+}
+
+function emptyRow(columns, text) {
+    return `<tr><td colspan="${columns}" class="empty">${text}</td></tr>`;
+}
+
+// Fill every panel from the files the pipeline wrote.
+async function loadReports() {
+    const [possession, shots, landmarks, playerReport] = await Promise.all(
+        ['possession', 'shots', 'landmarks', 'player_stats'].map(fetchReport)
+    );
+    const players = playerReport.players || [];
+    const stats = (state.results && state.results.stats) || {};
+
+    setText('dashPlayers', stats.players_detected);
+    setText('dashShots', stats.shots_made);
+    setText('dashSpeed', stats.avg_speed_m_s);
+    setText('dashDistance', stats.total_distance_m);
+    setText('playersCount', stats.players_detected, ' Players');
+    setText('totalFrames', stats.total_frames);
+    setText('fps', stats.fps);
+    const video = state.videoInfo;
+    setText('resolution', video && video.width ? `${video.width}×${video.height}` : null);
+
+    updatePossession(possession);
+    updateShots(shots.available ? shots.made_shots : null);
+    updateCourt(landmarks);
+    updatePlayerTables(players);
+    drawSpeedChart(players);
+}
+
+function updatePlayerTables(players) {
+    const sidebar = document.getElementById('playerStatsBody');
+    const report  = document.getElementById('distanceTableBody');
+    const show = (v, unit) => v === null ? NO_DATA : `${v.toFixed(1)}<span style="color:var(--text-muted);font-size:10px"> ${unit}</span>`;
+
+    if (sidebar) sidebar.innerHTML = players.map(p => {
+        const team = playerTeam(p.team);
+        return `<tr>
+            <td>${escHtml(p.id)}</td>
+            <td><span class="ps-team-badge ps-team-${team === null ? 'unknown' : team}">${teamName(team)}</span></td>
+            <td class="dist-val">${show(p.distance_m, 'm')}</td>
+            <td class="speed-val">${show(p.speed_m_s, 'm/s')}</td>
+        </tr>`;
+    }).join('') || emptyRow(4, 'No player data');
+
+    if (report) report.innerHTML = players.map(p => `<tr>
+        <td>${escHtml(p.id)}</td><td>${show(p.distance_m, 'm')}</td><td>${show(p.speed_m_s, 'm/s')}</td>
+    </tr>`).join('') || emptyRow(3, 'No player data');
+}
 
 async function updateScore(team, action) {
     try {
@@ -518,145 +562,108 @@ async function updateScore(team, action) {
 // =============================================================================
 //  DASHBOARD
 // =============================================================================
-async function loadDashboardData() {
-    try {
-        const possession = await fetch('/analytics/possession').then(r => r.json());
-        if (possession.team_0_pct !== undefined) {
-            updatePossessionChart(possession.team_0_pct, possession.team_1_pct);
-        }
-        const shots = await fetch('/analytics/shots').then(r => r.json());
-        if (shots.made_shots) { loadShotCounters(); updateShotTable(shots.made_shots); }
-        if (state.results && state.results.stats) {
-            const s = state.results.stats;
-            ['dashPlayers','dashShots','dashSpeed','dashDistance','totalFrames','fps'].forEach(id => {
-                const el = document.getElementById(id);
-                const map = {dashPlayers:s.players_detected, dashShots:s.shots_made,
-                    dashSpeed:s.avg_speed, dashDistance:s.total_distance,
-                    totalFrames:s.total_frames, fps:s.fps};
-                if (el && map[id] !== undefined) el.textContent = map[id];
-            });
-        }
-        drawSpeedChart(); updateAccuracyRing(87);
-    } catch (err) { console.error('Dashboard error:', err); }
-}
-
-function updatePossessionChart(t0, t1) {
+function updatePossession(p) {
+    const t0 = p.available ? p.team_0_pct : null;
+    const t1 = p.available ? p.team_1_pct : null;
     const c = 2 * Math.PI * 80;
-    const d0=document.getElementById('donutTeam0'), d1=document.getElementById('donutTeam1');
-    const dp=document.getElementById('donutPct'), l0=document.getElementById('legendTeam0'), l1=document.getElementById('legendTeam1');
-    if (d0) { d0.style.strokeDasharray=c; d0.style.strokeDashoffset=c*(1-t0/100); }
-    if (d1) { d1.style.strokeDasharray=c; d1.style.strokeDashoffset=c*(1-t1/100); }
-    if (dp) dp.textContent=`${t0.toFixed(0)}%`;
-    if (l0) l0.textContent=`${t0.toFixed(0)}%`;
-    if (l1) l1.textContent=`${t1.toFixed(0)}%`;
+
+    // The second segment starts where the first one ends.
+    const d0 = document.getElementById('donutTeam0'), d1 = document.getElementById('donutTeam1');
+    if (d0) { d0.style.strokeDasharray = `${c * (t0 || 0) / 100} ${c}`; d0.style.strokeDashoffset = 0; }
+    if (d1) { d1.style.strokeDasharray = `${c * (t1 || 0) / 100} ${c}`; d1.style.strokeDashoffset = -c * (t0 || 0) / 100; }
+
+    const text = v => v === null ? null : Math.round(v);
+    setText('donutPct', text(t0), '%');
+    setText('legendTeam0', text(t0), '%');
+    setText('legendTeam1', text(t1), '%');
+    setText('possessionText0', text(t0), '%');
+    setText('possessionText1', text(t1), '%');
+    const b0 = document.getElementById('possessionBar0'), b1 = document.getElementById('possessionBar1');
+    if (b0) b0.style.width = `${t0 === null ? 50 : t0}%`;
+    if (b1) b1.style.width = `${t1 === null ? 50 : t1}%`;
 }
 
-// ── Shot counter bar ──────────────────────────────────────────────────────────
-async function loadShotCounters() {
-    try {
-        const [shotsData, scoresData] = await Promise.all([
-            fetch('/analytics/shots').then(r => r.json()),
-            fetch('/auto_scores').then(r => r.json()).catch(() => ({ team_0: 0, team_1: 0, shot_events: [] }))
-        ]);
+// `shots` is null when there is no report, and [] when no shot was made.
+function updateShots(shots) {
+    const list  = document.getElementById('shotsList');
+    const table = document.getElementById('shotTableBody');
+    const made  = team => (shots || []).filter(s => s.team === team).length;
+    const team0 = made(0), team1 = made(1), total = team0 + team1;
+    const pct0  = total ? team0 / total * 100 : 50;
 
-        const team0 = scoresData.team_0 || 0;
-        const team1 = scoresData.team_1 || 0;
-        const shotEvents = scoresData.shot_events || [];  // [{frame, team}]
+    setText('shotCountTeam0', shots ? team0 : null);
+    setText('shotCountTeam1', shots ? team1 : null);
+    setText('shotPropLabelTeam0', total ? Math.round(pct0) : null, '%');
+    setText('shotPropLabelTeam1', total ? Math.round(100 - pct0) : null, '%');
+    const bar0 = document.getElementById('shotPropTeam0'), bar1 = document.getElementById('shotPropTeam1');
+    if (bar0) bar0.style.width = `${pct0}%`;
+    if (bar1) bar1.style.width = `${100 - pct0}%`;
 
-        // Counters
-        const c0 = document.getElementById('shotCountTeam0');
-        const c1 = document.getElementById('shotCountTeam1');
-        if (c0) { c0.textContent = team0; c0.classList.add('pop'); setTimeout(() => c0.classList.remove('pop'), 350); }
-        if (c1) { c1.textContent = team1; c1.classList.add('pop'); setTimeout(() => c1.classList.remove('pop'), 350); }
-
-        // Proportion bar
-        const total = team0 + team1;
-        const pct0 = total > 0 ? (team0 / total * 100) : 50;
-        const pct1 = 100 - pct0;
-        const bar0 = document.getElementById('shotPropTeam0');
-        const bar1 = document.getElementById('shotPropTeam1');
-        const lbl0 = document.getElementById('shotPropLabelTeam0');
-        const lbl1 = document.getElementById('shotPropLabelTeam1');
-        if (bar0) bar0.style.width = `${pct0}%`;
-        if (bar1) bar1.style.width = `${pct1}%`;
-        if (lbl0) lbl0.textContent = total > 0 ? `${pct0.toFixed(0)}%` : '—';
-        if (lbl1) lbl1.textContent = total > 0 ? `${pct1.toFixed(0)}%` : '—';
-
-        // Per-shot log
-        if (shotsData.made_shots) updateShotsList(shotsData.made_shots, shotEvents);
-    } catch (err) { console.error('Shot counters error:', err); }
+    const none = shots ? 'No shots detected' : 'No results yet';
+    const color = team => team === 0 ? '#FF8C00' : team === 1 ? '#2E6BAA' : '#888888';
+    if (list) list.innerHTML = (shots || []).map((s, i) => `<div class="shot-item">
+        <div class="shot-num">${i + 1}</div>
+        <div class="shot-info">
+            <span class="shot-time">Frames ${escHtml(s.frames)}</span>
+            <span class="shot-team-tag" style="background:${color(s.team)}22;color:${color(s.team)}">${teamName(s.team)}</span>
+        </div>
+        <span class="shot-conf">${(s.confidence * 100).toFixed(0)}%</span>
+    </div>`).join('') || `<div class="empty-state">${none}</div>`;
+    if (table) table.innerHTML = (shots || []).map((s, i) => `<tr>
+        <td>${i + 1}</td><td>${escHtml(s.frames)}</td>
+        <td><span style="color:${color(s.team)}">${teamName(s.team)}</span></td>
+        <td>${(s.confidence * 100).toFixed(0)}%</td>
+        <td><span style="color:var(--accent-green)">✓ Made</span></td>
+    </tr>`).join('') || emptyRow(5, none);
 }
 
-function updateShotsList(shots, shotEvents) {
-    const c = document.getElementById('shotsList');
-    if (!c) return;
-    if (!shots.length) { c.innerHTML = '<div class="empty-state">No shots detected yet</div>'; return; }
-
-    // Build frame→team map from shot_events
-    const eventMap = {};
-    (shotEvents || []).forEach(e => { eventMap[e.frame] = e.team; });
-
-    c.innerHTML = shots.map((s, i) => {
-        // Match by arc_end_frame if available, else fall back to index parity
-        const endFrame = s.apex_frame || null;
-        let team = eventMap[endFrame] ?? (i % 2);
-        const color = team === 0 ? '#FF8C00' : '#2E6BAA';
-        const label = team === 0 ? 'Yellow' : 'Blue';
-        return `<div class="shot-item">
-            <div class="shot-num">${i + 1}</div>
-            <div class="shot-info">
-                <span class="shot-time">Frames ${s.frames}</span>
-                <span class="shot-team-tag" style="background:${color}22;color:${color}">${label}</span>
-            </div>
-            <span class="shot-conf">${(s.confidence * 100).toFixed(0)}%</span>
-        </div>`;
-    }).join('');
+// Share of frames in which the court was found. This is not an accuracy score.
+function updateCourt(court) {
+    const pct = court.available ? court.visible_pct : null;
+    const ring = document.getElementById('courtCircle');
+    if (ring) {
+        ring.style.opacity = pct ? 1 : 0;
+        ring.style.strokeDasharray = 2 * Math.PI * 45;
+        ring.style.strokeDashoffset = 2 * Math.PI * 45 * (1 - (pct || 0) / 100);
+    }
+    setText('courtValue', pct, '%');
+    setText('courtFrames', court.available ? `${court.frames_with_court} / ${court.total_frames}` : null);
+    setText('courtKeypoints', court.available ? court.avg_keypoints : null);
 }
 
+function drawSpeedChart(players) {
+    const canvas = document.getElementById('speedChart');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d'), w = canvas.width, h = canvas.height;
+    const data = players.filter(p => p.speed_m_s !== null);
+    ctx.clearRect(0, 0, w, h);
+    ctx.font = '11px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    if (!data.length) {
+        ctx.fillStyle = 'rgba(255,255,255,0.5)';
+        ctx.fillText('No results yet', w / 2, h / 2);
+        return;
+    }
 
-function updateShotTable(shots) {
-    const t = document.getElementById('shotTableBody'); if (!t) return;
-    t.innerHTML = shots.map((s,i) => `<tr><td>${i+1}</td><td>${s.frames}</td>
-        <td><span style="color:var(--team-${i%2===0?'0':'1'})">Team ${i%2===0?'Yellow':'Blue'}</span></td>
-        <td>${(s.confidence*100).toFixed(1)}%</td>
-        <td><span style="color:var(--accent-green)">✓ Made</span></td></tr>`).join('');
-}
-
-function drawSpeedChart() {
-    const canvas=document.getElementById('speedChart'); if (!canvas) return;
-    const ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
-    ctx.clearRect(0,0,w,h);
-    const data=[]; for (let i=0;i<50;i++) data.push(2+Math.sin(i*0.2)*1.5+Math.random());
-    ctx.strokeStyle='rgba(255,255,255,0.05)'; ctx.lineWidth=1;
-    for (let i=0;i<=5;i++) { const y=(h-40)*(i/5)+20; ctx.beginPath(); ctx.moveTo(40,y); ctx.lineTo(w-20,y); ctx.stroke();
-        ctx.fillStyle='rgba(255,255,255,0.3)'; ctx.font='11px Inter'; ctx.textAlign='right'; ctx.fillText((5-i).toFixed(1),35,y+3); }
-    ctx.strokeStyle='#FF8C00'; ctx.lineWidth=2; ctx.beginPath();
-    const xS=(w-60)/49, yS=(h-60)/5;
-    data.forEach((v,i)=>{ const x=40+i*xS,y=h-30-v*yS; i===0?ctx.moveTo(x,y):ctx.lineTo(x,y); }); ctx.stroke();
-    ctx.lineTo(40+49*xS,h-30); ctx.lineTo(40,h-30); ctx.closePath();
-    ctx.fillStyle='rgba(255,140,0,0.1)'; ctx.fill();
-    ctx.fillStyle='#FF8C00'; data.forEach((v,i)=>{ if(i%5===0){const x=40+i*xS,y=h-30-v*yS; ctx.beginPath(); ctx.arc(x,y,3,0,Math.PI*2); ctx.fill(); }});
-}
-
-function updateAccuracyRing(p) {
-    const c=document.getElementById('accuracyCircle'), v=document.getElementById('accuracyValue');
-    if (c) c.style.strokeDashoffset=2*Math.PI*45*(1-p/100);
-    if (v) v.textContent=`${p}%`;
-}
-
-function initTopdownAnimation() {
-    const ct=document.getElementById('topdownPlayers'); if (!ct) return;
-    [{t:0,x:20,y:30},{t:0,x:25,y:50},{t:0,x:30,y:70},{t:0,x:40,y:40},{t:0,x:45,y:60},
-     {t:1,x:70,y:30},{t:1,x:75,y:50},{t:1,x:80,y:70},{t:1,x:65,y:45},{t:1,x:60,y:55},
-     {t:'b',x:50,y:50}].forEach(p=>{
-        const d=document.createElement('div'); d.className='player-dot';
-        d.style.left=`${p.x}%`; d.style.top=`${p.y}%`;
-        if(p.t==='b'){d.style.background='#FFF';d.style.width='10px';d.style.height='10px';d.style.boxShadow='0 0 10px rgba(255,255,255,0.8)';}
-        else d.style.background=p.t===0?'var(--team-0)':'var(--team-1)';
-        ct.appendChild(d);
+    const top = 20, bottom = h - 36, left = 40;
+    const max = Math.ceil(Math.max(...data.map(p => p.speed_m_s))) || 1;
+    for (let i = 0; i <= 4; i++) {
+        const y = bottom - (bottom - top) * i / 4;
+        ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+        ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(w - 10, y); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.5)';
+        ctx.fillText((max * i / 4).toFixed(1), left - 18, y + 4);
+    }
+    const slot = (w - left - 10) / data.length, bar = Math.min(36, slot * 0.6);
+    data.forEach((p, i) => {
+        const x = left + slot * (i + 0.5), height = (bottom - top) * p.speed_m_s / max;
+        const team = playerTeam(p.team);
+        ctx.fillStyle = team === 0 ? '#FF8C00' : team === 1 ? '#2E6BAA' : '#888888';
+        ctx.fillRect(x - bar / 2, bottom - height, bar, height);
+        ctx.fillStyle = 'rgba(255,255,255,0.8)';
+        ctx.fillText(p.speed_m_s.toFixed(1), x, bottom - height - 5);
+        ctx.fillText(`#${p.id}`, x, bottom + 15);
     });
-    let a=0; setInterval(()=>{const b=ct.querySelector('.player-dot:last-child');
-        if(b){a+=0.05;b.style.left=`${50+Math.sin(a)*20}%`;b.style.top=`${50+Math.cos(a*0.7)*15}%`;}},50);
 }
 
 // =============================================================================
@@ -665,7 +672,7 @@ function initTopdownAnimation() {
 document.addEventListener('DOMContentLoaded', async () => {
     initNavigation();
     initUpload();
-    initTopdownAnimation();
+    loadReports();
     await loadModels();  // FIX 3: pre-load model list
     fetch('/status').then(r=>r.json()).then(s=>updatePipelineBadge(s.pipeline_available)).catch(()=>{
         const st=document.getElementById('pipelineStatus'); if(st) st.textContent='Offline';
@@ -673,5 +680,4 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.querySelectorAll('.nav-item:not([data-screen="upload"])').forEach(item=>{
         item.style.opacity='0.5'; item.style.pointerEvents='none';
     });
-    setTimeout(()=>updateAccuracyRing(87),500);
 });

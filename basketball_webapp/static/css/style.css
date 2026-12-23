@@ -1348,7 +1348,7 @@ body {
 .donut-seg {
     fill: none;
     stroke-width: 20;
-    stroke-linecap: round;
+    stroke-linecap: butt;
     transition: stroke-dasharray 1s ease;
 }
 

@@ -234,11 +234,7 @@
                             <div class="tracking-stats">
                                 <div class="stat-pill">
                                     <i class="fas fa-users"></i>
-                                    <span id="playersCount">10 Players</span>
-                                </div>
-                                <div class="stat-pill">
-                                    <i class="fas fa-basketball-ball"></i>
-                                    <span>Ball Tracked</span>
+                                    <span id="playersCount">—</span>
                                 </div>
                                 <div class="stat-pill">
                                     <i class="fas fa-fingerprint"></i>
@@ -275,10 +271,10 @@
                             <h3><i class="fas fa-hand-paper"></i> Ball Possession</h3>
                             <div class="possession-bar">
                                 <div class="possession-team team-0-bar" id="possessionBar0" style="width: 50%">
-                                    <span id="possessionText0">50%</span>
+                                    <span id="possessionText0">—</span>
                                 </div>
                                 <div class="possession-team team-1-bar" id="possessionBar1" style="width: 50%">
-                                    <span id="possessionText1">50%</span>
+                                    <span id="possessionText1">—</span>
                                 </div>
                             </div>
                         </div>
@@ -291,11 +287,11 @@
                                 <div class="shot-counter-team">
                                     <div class="shot-team-dot" style="background:#FF8C00;"></div>
                                     <span class="shot-team-label">Yellow</span>
-                                    <span class="shot-count" id="shotCountTeam0">0</span>
+                                    <span class="shot-count" id="shotCountTeam0">—</span>
                                 </div>
                                 <div class="shot-counter-divider">SHOTS</div>
                                 <div class="shot-counter-team">
-                                    <span class="shot-count" id="shotCountTeam1">0</span>
+                                    <span class="shot-count" id="shotCountTeam1">—</span>
                                     <span class="shot-team-label">Blue</span>
                                     <div class="shot-team-dot" style="background:#2E6BAA;"></div>
                                 </div>
@@ -379,28 +375,26 @@
                     <div class="video-sidebar">
                         <div class="panel">
                             <h3><i class="fas fa-map-marker-alt"></i> Court Keypoints</h3>
-                            <div class="keypoints-list" id="keypointsList">
-                                <div class="keypoint-item"><span class="kp-num">0</span><span class="kp-name">Top-Left Corner</span><span class="kp-status detected"><i class="fas fa-check"></i></span></div>
-                                <div class="keypoint-item"><span class="kp-num">1</span><span class="kp-name">Top-Right Corner</span><span class="kp-status detected"><i class="fas fa-check"></i></span></div>
-                                <div class="keypoint-item"><span class="kp-num">2</span><span class="kp-name">Bottom-Left Corner</span><span class="kp-status detected"><i class="fas fa-check"></i></span></div>
-                                <div class="keypoint-item"><span class="kp-num">3</span><span class="kp-name">Bottom-Right Corner</span><span class="kp-status detected"><i class="fas fa-check"></i></span></div>
-                                <div class="keypoint-item"><span class="kp-num">4</span><span class="kp-name">Left Hoop</span><span class="kp-status detected"><i class="fas fa-check"></i></span></div>
-                                <div class="keypoint-item"><span class="kp-num">5</span><span class="kp-name">Right Hoop</span><span class="kp-status detected"><i class="fas fa-check"></i></span></div>
-                                <div class="keypoint-item"><span class="kp-num">6</span><span class="kp-name">Free Throw Left</span><span class="kp-status detected"><i class="fas fa-check"></i></span></div>
-                                <div class="keypoint-item"><span class="kp-num">7</span><span class="kp-name">Free Throw Right</span><span class="kp-status detected"><i class="fas fa-check"></i></span></div>
+                            <div class="setting-item">
+                                <span>Frames with court found</span>
+                                <span class="badge" id="courtFrames">—</span>
+                            </div>
+                            <div class="setting-item">
+                                <span>Keypoints per frame</span>
+                                <span class="badge" id="courtKeypoints">—</span>
                             </div>
                         </div>
 
                         <div class="panel">
-                            <h3><i class="fas fa-chart-bar"></i> Detection Accuracy</h3>
+                            <h3><i class="fas fa-chart-bar"></i> Court Visibility</h3>
                             <div class="accuracy-ring">
                                 <svg viewBox="0 0 100 100">
                                     <circle class="bg" cx="50" cy="50" r="45"/>
-                                    <circle class="progress" cx="50" cy="50" r="45" id="accuracyCircle"/>
+                                    <circle class="progress" cx="50" cy="50" r="45" id="courtCircle"/>
                                 </svg>
                                 <div class="accuracy-text">
-                                    <span class="value" id="accuracyValue">87%</span>
-                                    <span class="label">Accuracy</span>
+                                    <span class="value" id="courtValue">—</span>
+                                    <span class="label">of frames</span>
                                 </div>
                             </div>
                         </div>
@@ -429,7 +423,7 @@
                                 <i class="fas fa-users" style="color: #FF8C00;"></i>
                             </div>
                             <div class="stat-info">
-                                <span class="stat-value" id="dashPlayers">10</span>
+                                <span class="stat-value" id="dashPlayers">—</span>
                                 <span class="stat-label">Players Tracked</span>
                             </div>
                         </div>
@@ -438,7 +432,7 @@
                                 <i class="fas fa-bullseye" style="color: #00FF88;"></i>
                             </div>
                             <div class="stat-info">
-                                <span class="stat-value" id="dashShots">4</span>
+                                <span class="stat-value" id="dashShots">—</span>
                                 <span class="stat-label">Shots Made</span>
                             </div>
                         </div>
@@ -447,8 +441,8 @@
                                 <i class="fas fa-tachometer-alt" style="color: #00CCFF;"></i>
                             </div>
                             <div class="stat-info">
-                                <span class="stat-value" id="dashSpeed">4.2</span>
-                                <span class="stat-label">Avg Speed (m/s)</span>
+                                <span class="stat-value" id="dashSpeed">—</span>
+                                <span class="stat-label">Avg Speed (m/s, est.)</span>
                             </div>
                         </div>
                         <div class="stat-card">
@@ -456,8 +450,8 @@
                                 <i class="fas fa-route" style="color: #FF3366;"></i>
                             </div>
                             <div class="stat-info">
-                                <span class="stat-value" id="dashDistance">2.4</span>
-                                <span class="stat-label">Total Distance (km)</span>
+                                <span class="stat-value" id="dashDistance">—</span>
+                                <span class="stat-label">Total Distance (m, est.)</span>
                             </div>
                         </div>
                     </div>
@@ -475,7 +469,7 @@
                                         <circle class="donut-seg team1" cx="100" cy="100" r="80" id="donutTeam1"/>
                                     </svg>
                                     <div class="donut-center">
-                                        <span class="pct" id="donutPct">58%</span>
+                                        <span class="pct" id="donutPct">—</span>
                                         <span class="label">Team Yellow</span>
                                     </div>
                                 </div>
@@ -483,12 +477,12 @@
                                     <div class="legend-row">
                                         <span class="color" style="background: #FF8C00;"></span>
                                         <span>Team Yellow</span>
-                                        <span class="pct" id="legendTeam0">58%</span>
+                                        <span class="pct" id="legendTeam0">—</span>
                                     </div>
                                     <div class="legend-row">
                                         <span class="color" style="background: #2E6BAA;"></span>
                                         <span>Team Blue</span>
-                                        <span class="pct" id="legendTeam1">42%</span>
+                                        <span class="pct" id="legendTeam1">—</span>
                                     </div>
                                 </div>
                             </div>
@@ -496,7 +490,7 @@
 
                         <div class="chart-panel wide">
                             <div class="panel-header">
-                                <h3><i class="fas fa-chart-area"></i> Speed Over Time</h3>
+                                <h3><i class="fas fa-chart-area"></i> Average Speed per Player (m/s, est.)</h3>
                             </div>
                             <div class="chart-content">
                                 <canvas id="speedChart" width="600" height="250"></canvas>

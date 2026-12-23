@@ -1,14 +1,20 @@
-@"
-# Ignore AI Models and Weights ONLY
+# Model weights are private: never commit them
 *.pt
 *.pth
 *.onnx
 *.h5
 *.pb
 *.weights
+*.safetensors
+*.ckpt
 
-# Ignore Python Caches
+# Python
 __pycache__/
+*.pyc
 .venv/
 venv/
-"@ | Out-File -FilePath .gitignore -Encoding utf8
+.pytest_cache/
+
+# Written by the dashboard while it runs
+main_web_temp.py
+basketball_webapp/static/uploads/

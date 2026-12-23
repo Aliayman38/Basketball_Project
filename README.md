@@ -50,7 +50,7 @@ Basketball_Project/
 ├── src/analytics/                 # Shot detection, possession, speed, distance
 ├── src/analytics/court_detection/ # Homography + top-down view
 ├── src/visualization/             # Overlay and drawing utilities
-├── models/weights/                # Model weight files (.pt)
+├── models/weights/                # Your own weight files (.pt), not included
 ├── config/                        # YAML configs + homography matrix
 └── runs/                          # All outputs land here
 ```
@@ -64,8 +64,7 @@ Basketball_Project/
 git clone https://github.com/Aliayman38/Basketball_Project.git
 cd Basketball_Project
 
-# 2. Pull model weights (Git LFS)
-git lfs install && git lfs pull
+# 2. Add your own weights to models/weights/ (see the note below)
 
 # 3. Create virtual environment
 python -m venv venv
@@ -77,6 +76,8 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
 # 5. Install dependencies
 pip install -r requirements.txt
 ```
+
+> **Model weights are private** and are not part of this repository. To run the pipeline, train your own detection and court keypoint models, put them in `models/weights/`, and set their paths at the top of `main.py`. The demo video shows the results with our weights.
 
 ---
 
@@ -130,4 +131,3 @@ Open `http://localhost:5000` → upload a video → click **Process** → view r
 
 - Python 3.9 – 3.11
 - NVIDIA GPU with CUDA (recommended)
-- Git LFS

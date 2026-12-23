@@ -1,6 +1,6 @@
 # 🏀 Basketball Analytics AI Platform
 
-An AI-powered system Using YOLOv26n and RT-DETR-L that processes basketball game footage and produces tracked video, player statistics, shot detection, possession analysis, court mapping, and a web dashboard — fully automated.
+An AI-powered system Using YOLOv26n and RT-DETR-L that processes basketball game footage and produces tracked video, player statistics, shot detection, possession analysis, court keypoints, and a web dashboard — fully automated.
 
 ---
 
@@ -11,7 +11,7 @@ An AI-powered system Using YOLOv26n and RT-DETR-L that processes basketball game
 - Classifies players into two teams automatically
 - Detects made shots and tracks ball possession
 - Computes per-player speed and distance
-- Maps the court to a top-down bird's-eye view
+- Detects court keypoints in every frame
 - Exports everything as video + CSV/JSON reports
 - Serves results through a Flask web dashboard
 
@@ -33,7 +33,7 @@ An AI-powered system Using YOLOv26n and RT-DETR-L that processes basketball game
 | Team Classification |`fusion_core.py` combines K-Means++ color signals with CLIP embeddings using confidence-weighted voting to produce the final team assignment|
 | Ball Interpolation | Pandas linear interpolation + rolling average smoothing |
 | Shot Detection | Rim-crossing geometry + ball descent validation |
-| Court Mapping | Homography (OpenCV) + keypoint detection model |
+| Court Keypoints | YOLO pose model |
 | Web Dashboard | Flask |
 
 ---
@@ -48,7 +48,7 @@ Basketball_Project/
 ├── tracking/                      # BoT-SORT tracker + ball interpolator
 ├── team_clustering/               # K-Means++ + CLIP team assignment +`fusion_core.py`
 ├── src/analytics/                 # Shot detection, possession, speed, distance
-├── src/analytics/court_detection/ # Homography + top-down view
+├── src/analytics/court_detection/ # Court keypoints; top-down view code (not connected yet)
 ├── src/visualization/             # Overlay and drawing utilities
 ├── models/weights/                # Your own weight files (.pt), not included
 ├── config/                        # YAML configs + homography matrix

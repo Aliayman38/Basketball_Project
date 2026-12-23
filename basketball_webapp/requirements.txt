@@ -1,4 +1,2 @@
-flask>=2.3.0
-opencv-python>=4.8.0
-torch>=2.0.0
-numpy>=1.24.0
+# The dashboard runs the pipeline, so it needs the same packages.
+-r ../requirements.txt

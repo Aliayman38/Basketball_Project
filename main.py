@@ -31,6 +31,7 @@ from src.analytics.possession import (
 )
 from src.analytics.possession_overlay import render_possession_video
 from src.analytics.court_detection.landmarks_overlay import run_landmarks
+from src.weights import missing_weights_message
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -179,16 +180,14 @@ def main():
     if not video_path.exists():
         print(f"❌ Video not found: {VIDEO_PATH}")
         print(f"   Absolute path: {video_path.absolute()}")
-        return
+        sys.exit(1)
     print(f"✅ Video found: {VIDEO_PATH}")
 
-    # Validate model path
-    model_path = Path(MODEL_PATH)
-    if not model_path.exists():
-        print(f"❌ Model not found: {MODEL_PATH}")
-        print(f"   Absolute path: {model_path.absolute()}")
-        return
-    print(f"✅ Model found: {MODEL_PATH} ({model_path.stat().st_size / 1024 / 1024:.1f} MB)")
+    # Validate model weights
+    problem = missing_weights_message([MODEL_PATH, LANDMARKS_WEIGHTS])
+    if problem:
+        sys.exit(f"❌ {problem}")
+    print(f"✅ Model found: {MODEL_PATH}")
 
     # Validate ReID path
     reid_path = Path(REID_PATH)
@@ -213,14 +212,14 @@ def main():
         print(f"❌ Tracker initialization failed: {e}")
         import traceback
         traceback.print_exc()
-        return
+        sys.exit(1)
 
     # Open video
     print(f"Opening video: {VIDEO_PATH}")
     cap = cv2.VideoCapture(VIDEO_PATH)
     if not cap.isOpened():
         print(f"❌ Failed to open video: {VIDEO_PATH}")
-        return
+        sys.exit(1)
 
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     w   = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -244,7 +243,7 @@ def main():
         if not writer.isOpened():
             print("❌ Failed to open video writer with any codec")
             cap.release()
-            return
+            sys.exit(1)
         print("   ✅ Using mp4v codec (will need re-encoding for browser)")
     else:
         print("   ✅ Using H.264 codec (browser compatible)")
@@ -285,7 +284,7 @@ def main():
         print(f"✅ Output video created: {OUTPUT_PATH} ({output_file.stat().st_size / 1024 / 1024:.1f} MB)")
     else:
         print(f"❌ Output video NOT created or empty: {OUTPUT_PATH}")
-        return
+        sys.exit(1)
 
     # Save trajectories
     trajectories = tracker.get_trajectories()
@@ -300,7 +299,7 @@ def main():
     if not traj_file.exists():
         print(f"❌ Trajectories file not found: {TRAJECTORIES_PATH}")
         print(f"   Cannot run analytics without trajectories")
-        return
+        sys.exit(1)
     print(f"✅ Trajectories loaded: {TRAJECTORIES_PATH}")
 
     try:

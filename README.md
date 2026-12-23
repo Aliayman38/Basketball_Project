@@ -107,7 +107,7 @@ Outputs are saved to `runs/`.
 python basketball_webapp/app.py
 ```
 
-Open `http://localhost:5000` → upload a video → click **Process** → view results.
+Open `http://localhost:5000` → upload a video → click **Start Analysis** → view results. The server only accepts connections from your own machine.
 
 ---
 
@@ -118,12 +118,15 @@ Open `http://localhost:5000` → upload a video → click **Process** → view r
 | `tracking_output.mp4` | Bounding boxes with player IDs and team colors |
 | `tracking_possession.mp4` | Possession highlight video |
 | `tracking_landmarks.mp4` | Court keypoints overlay |
-| `topdown_video.mp4` | Bird's-eye court view |
-| `final_output.mp4` | Full dashboard with score and stats |
+| `final_output1.mp4` | Full dashboard with score and stats |
 | `distance_report.csv` | Distance covered per player (meters) |
-| `speed_report.csv` | Average and peak speed per player (km/h) |
+| `speed_report.csv` | Average and peak speed per player (m/s) |
 | `shots.json` | Made shots with timestamps and confidence |
 | `possession_report.csv/json` | Possession % per player and team |
+
+---
+
+> Speed and distance use a fixed scale of 0.0264 m per pixel (`METERS_PER_PIXEL` in `main.py`), so treat them as estimates and set the scale for your camera.
 
 ---
 

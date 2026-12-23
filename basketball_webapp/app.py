@@ -16,9 +16,8 @@ import time
 import re
 import hashlib
 import shutil
-import select                          # FIX 3: top-level import (needed for non-blocking reads)
 from datetime import datetime
-import cv2  # Required for video info reading and demo pipeline
+import cv2  # Required for video info reading
 
 # =============================================================================
 #  FIND PROJECT ROOT
@@ -30,6 +29,14 @@ print(f"[INIT] App directory: {APP_DIR}")
 # =============================================================================
 #  FLASK APP SETUP
 # =============================================================================
+
+PROJECT_ROOT = APP_DIR if (APP_DIR / 'main.py').exists() else APP_DIR.parent
+sys.path[:0] = [str(APP_DIR), str(PROJECT_ROOT)]
+
+import results as reports
+from src.weights import COURT_WEIGHTS, missing_weights_message
+
+RUNS_DIR = PROJECT_ROOT / 'runs' / 'bot-sort tracking'
 
 app = Flask(__name__, template_folder=str(APP_DIR / 'templates'), static_folder=str(APP_DIR / 'static'))
 app.config['MAX_CONTENT_LENGTH'] = 500 * 1024 * 1024
@@ -47,6 +54,7 @@ processing_state = {
     'current_step': '',
     'video_path': None,
     'results': {},
+    'error': None,
     'score': {'team_0': 0, 'team_1': 0},
     'logs': [],
     'selected_model': None,
@@ -119,6 +127,15 @@ def log_message(msg):
         if len(processing_state['logs']) > 100:
             processing_state['logs'] = processing_state['logs'][-100:]
     print(f"[LOG] {msg}")
+
+def fail(message):
+    """Record why the analysis failed so the page can show it."""
+    with state_lock:
+        processing_state['error'] = message
+        processing_state['results'] = {}
+        processing_state['current_step'] = 'Failed'
+    log_message(f"❌ {message}")
+
 
 def update_progress(step, percent):
     with state_lock:
@@ -275,8 +292,7 @@ def run_pipeline_subprocess(video_path: str, output_dir: str, model_path: str = 
     if not main_py_path.exists():
         main_py_path = APP_DIR.parent / 'main.py'
     if not main_py_path.exists():
-        log_message(f"❌ main.py not found in {APP_DIR} or {APP_DIR.parent}")
-        run_demo_pipeline(video_path, output_dir)
+        fail(f"main.py not found in {APP_DIR} or {APP_DIR.parent}")
         return
 
     PROJECT_ROOT = main_py_path.parent
@@ -296,7 +312,8 @@ def run_pipeline_subprocess(video_path: str, output_dir: str, model_path: str = 
     processed = Path(output_dir)
     for f in processed.glob('*.mp4'):
         try: f.unlink()
-        except: pass
+        except OSError: pass
+    shutil.rmtree(processed / 'analytics', ignore_errors=True)
 
     # Copy video to data directory
     data_dir = PROJECT_ROOT / 'data'
@@ -313,7 +330,7 @@ def run_pipeline_subprocess(video_path: str, output_dir: str, model_path: str = 
     # Patch VIDEO_PATH
     main_content = re.sub(
         r"VIDEO_PATH\s*=\s*['\"'].*?['\"']",
-        f"VIDEO_PATH = 'data/{video_name}'",
+        lambda _: f"VIDEO_PATH = 'data/{video_name}'",
         main_content
     )
     # Patch OUTPUT_PATH
@@ -322,12 +339,18 @@ def run_pipeline_subprocess(video_path: str, output_dir: str, model_path: str = 
         "OUTPUT_PATH = 'runs/bot-sort tracking/tracking_output.mp4'",
         main_content
     )
+    # Patch TRAJECTORIES_PATH: reports are written next to it
+    main_content = re.sub(
+        r"TRAJECTORIES_PATH\s*=\s*['\"].*?['\"]",
+        "TRAJECTORIES_PATH = 'runs/bot-sort tracking/analytics/trajectories.json'",
+        main_content
+    )
     # Patch MODEL_PATH
     if model_path:
         model_path_repr = repr(model_path)
         main_content = re.sub(
             r"MODEL_PATH\s*=\s*['\"'].*?['\"']",
-            f"MODEL_PATH = {model_path_repr}",
+            lambda _: f"MODEL_PATH = {model_path_repr}",
             main_content
         )
         log_message(f"✅ Patched MODEL_PATH: {model_path}")
@@ -335,14 +358,14 @@ def run_pipeline_subprocess(video_path: str, output_dir: str, model_path: str = 
     if team_0_desc:
         main_content = re.sub(
             r"TEAM_0_DESC\s*=\s*['\"].*?['\"]",
-            f"TEAM_0_DESC = {repr(team_0_desc)}",
+            lambda _: f"TEAM_0_DESC = {repr(team_0_desc)}",
             main_content
         )
         log_message(f"✅ Patched TEAM_0_DESC: {team_0_desc}")
     if team_1_desc:
         main_content = re.sub(
             r"TEAM_1_DESC\s*=\s*['\"].*?['\"]",
-            f"TEAM_1_DESC = {repr(team_1_desc)}",
+            lambda _: f"TEAM_1_DESC = {repr(team_1_desc)}",
             main_content
         )
         log_message(f"✅ Patched TEAM_1_DESC: {team_1_desc}")
@@ -386,17 +409,6 @@ if not _torch.cuda.is_available():
         f.write(main_content)
     log_message(f"✅ Temp file: {temp_main} ({temp_main.stat().st_size} bytes)")
 
-    # Pre-flight model check
-    model_match = re.search(r"MODEL_PATH\s*=\s*['\"']r?(.+?)['\"']", main_content)
-    if model_match:
-        mp = model_match.group(1)
-        if mp.startswith('r'): mp = mp[1:]
-        mp_abs = Path(mp) if Path(mp).is_absolute() else PROJECT_ROOT / mp
-        if mp_abs.exists():
-            log_message(f"✅ Model verified: {mp_abs.name} ({round(mp_abs.stat().st_size/1024/1024,1)} MB)")
-        else:
-            log_message(f"❌ MODEL NOT FOUND: {mp_abs}")
-
     # Run subprocess
     update_progress("Detection & Tracking", 10)
     log_message("=" * 60)
@@ -420,9 +432,8 @@ if not _torch.cuda.is_available():
         )
         log_message(f"✅ Subprocess started (PID: {process.pid})")
     except Exception as e:
-        log_message(f"❌ Failed to start: {e}")
         if temp_main.exists(): temp_main.unlink()
-        run_demo_pipeline(video_path, output_dir)
+        fail(f"Could not start the pipeline: {e}")
         return
 
     # FIX 4: Use a reader thread instead of select.select() for cross-platform support
@@ -458,14 +469,14 @@ if not _torch.cuda.is_available():
     reader_thread.join(timeout=10)
     log_message(f"🛑 Exit code: {process.returncode}")
 
-    if process.returncode != 0:
-        log_message("❌ Pipeline FAILED")
-    else:
-        log_message("✅ Pipeline completed")
-
     # Cleanup temp file
     if temp_main.exists():
         temp_main.unlink()
+
+    if process.returncode != 0:
+        fail("The analysis did not finish. See the pipeline log for the reason.")
+        return
+    log_message("✅ Pipeline completed")
 
     # Verify outputs
     log_message("📁 Checking outputs...")
@@ -487,7 +498,6 @@ if not _torch.cuda.is_available():
         'tracking_video':   ['tracking_output.mp4'],
         'possession_video': ['tracking_possession.mp4'],
         'landmarks_video':  ['tracking_landmarks.mp4'],
-        'topdown_video':    ['tracking_topdown.mp4'],
         'final_video':      ['final_output1.mp4', 'final_output.mp4'],
     }
 
@@ -508,7 +518,7 @@ if not _torch.cuda.is_available():
         if not found:
             log_message(f"❌ {key}: not found")
             dst = Path(output_dir) / f"{key}_error.mp4"
-            create_error_video(str(dst), f"Error: {key} not generated")  # FIX 2: now defined
+            create_error_video(str(dst), f"Error: {key} not generated")
             results[key] = str(dst)
 
     # Copy analytics
@@ -539,7 +549,6 @@ if not _torch.cuda.is_available():
     # Read auto-scores from pipeline output
     team_0_score = 0
     team_1_score = 0
-    shots_made   = 0
     try:
         scores_path = analytics_dst / 'scores.json'
         if scores_path.exists():
@@ -547,7 +556,6 @@ if not _torch.cuda.is_available():
                 scores_data = json.load(f)
                 team_0_score = scores_data.get('team_0', 0)
                 team_1_score = scores_data.get('team_1', 0)
-                shots_made   = scores_data.get('total_shots', 0)
                 log_message(f"🏀 Auto-scores loaded: Yellow {team_0_score} - {team_1_score} Blue")
         else:
             log_message("⚠️ scores.json not found, using defaults")
@@ -557,28 +565,10 @@ if not _torch.cuda.is_available():
     with state_lock:
         processing_state['score'] = {'team_0': team_0_score, 'team_1': team_1_score}
 
-    # FIX 1: Read possession percentages from analytics; default to 50/50 if unavailable
-    team_0_pct = 50.0
-    team_1_pct = 50.0
-    try:
-        possession_path = analytics_dst / 'possession_report.json'
-        if possession_path.exists():
-            with open(possession_path, 'r') as f:
-                poss_data = json.load(f)
-                team_0_pct = float(poss_data.get('team_0_pct', 50.0))
-                team_1_pct = float(poss_data.get('team_1_pct', 50.0))
-    except Exception as e:
-        log_message(f"⚠️ Could not read possession data: {e}")
-
     results['stats'] = {
-        'total_frames':    frames,
-        'fps':             round(fps, 1),
-        'players_detected': 10,
-        'shots_made':      shots_made,
-        'possession_team0': f"{team_0_pct:.0f}%",
-        'possession_team1': f"{team_1_pct:.0f}%",
-        'avg_speed':       '4.2 m/s',
-        'total_distance':  '2.4 km',
+        'total_frames': frames,
+        'fps':          round(fps, 1),
+        **reports.summary(results, RUNS_DIR / 'analytics' / 'trajectories.json'),
     }
 
     with state_lock:
@@ -590,56 +580,6 @@ if not _torch.cuda.is_available():
     log_message("✅ DONE")
     log_message("=" * 60)
 
-
-def run_demo_pipeline(video_path: str, output_dir: str):
-    """Demo mode: re-encode the uploaded video into all output slots."""
-    log_message("Running DEMO mode...")
-
-    slot_names = {
-        'tracking_video':   'tracking_output.mp4',
-        'possession_video': 'tracking_possession.mp4',
-        'landmarks_video':  'tracking_landmarks.mp4',
-        'topdown_video':    'tracking_topdown.mp4',
-        'final_video':      'final_output.mp4',
-    }
-
-    outputs = {}
-    for key, name in slot_names.items():
-        dst = os.path.join(output_dir, name)
-        if os.path.exists(video_path):
-            # FIX 7: re-encode even in demo mode so browsers can play the video
-            reencode_h264(video_path, dst)
-        outputs[key] = dst
-
-    cap = cv2.VideoCapture(video_path)
-    fps    = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    cap.release()
-
-    with state_lock:
-        processing_state['results'] = {
-            **outputs,
-            'distance_csv':    os.path.join(output_dir, 'distance_report.csv'),
-            'speed_csv':       os.path.join(output_dir, 'speed_report.csv'),
-            'possession_json': os.path.join(output_dir, 'possession_report.json'),
-            'shots_json':      os.path.join(output_dir, 'shots.json'),
-            'landmarks_json':  os.path.join(output_dir, 'landmarks.json'),
-            'homography_json': os.path.join(output_dir, 'homography.json'),
-            'stats': {
-                'total_frames':     frames,
-                'fps':              round(fps, 1),
-                'players_detected': 10,
-                'shots_made':       4,
-                'possession_team0': '58%',
-                'possession_team1': '42%',
-                'avg_speed':        '4.2 m/s',
-                'total_distance':   '2.4 km',
-            }
-        }
-        processing_state['progress']     = 100
-        processing_state['current_step'] = 'Complete'
-
-    log_message("Demo complete")
 
 # =============================================================================
 #  FLASK ROUTES
@@ -671,6 +611,7 @@ def upload_file():
             processing_state['video_path'] = upload_path
             processing_state['score']      = {'team_0': 0, 'team_1': 0}
             processing_state['results']    = {}
+            processing_state['error']      = None
             processing_state['logs']       = []
 
         log_message(f"Uploaded: {filename}")
@@ -724,6 +665,14 @@ def process_video():
     team_0_desc = data.get('team_0_desc', '').strip() or 'a basketball player wearing a yellow jersey'
     team_1_desc = data.get('team_1_desc', '').strip() or 'a basketball player wearing a dark blue jersey'
 
+    models = {m['path'] for m in find_models()}
+    if models and selected_model not in models:
+        return jsonify({'success': False, 'error': 'Choose one of the listed models first.'}), 400
+    needed = [COURT_WEIGHTS] if models else ['models/weights/<your model>.pt', COURT_WEIGHTS]
+    problem = missing_weights_message(needed, PROJECT_ROOT)
+    if problem:
+        return jsonify({'success': False, 'error': problem}), 400
+
     with state_lock:
         if processing_state['is_processing']:
             return jsonify({'success': False, 'error': 'Already processing'}), 409
@@ -732,6 +681,7 @@ def process_video():
         processing_state['is_processing']  = True
         processing_state['progress']       = 0
         processing_state['results']        = {}
+        processing_state['error']          = None
         processing_state['logs']           = []
         processing_state['selected_model'] = selected_model
         processing_state['team_0_desc']    = team_0_desc
@@ -756,9 +706,9 @@ def pipeline_wrapper():
         run_pipeline_subprocess(video_path, output_dir, model_path=selected_model,
                                 team_0_desc=team_0_desc, team_1_desc=team_1_desc)
     except Exception as e:
-        log_message(f"Pipeline wrapper error: {e}")
         import traceback
         log_message(traceback.format_exc())
+        fail(f"Unexpected error: {e}")
     finally:
         with state_lock:
             processing_state['is_processing'] = False
@@ -774,6 +724,7 @@ def get_status():
             'logs':               processing_state['logs'],
             'score':              processing_state['score'],
             'has_results':        bool(processing_state['results']),
+            'error':              processing_state['error'],
             'pipeline_available': (APP_DIR / 'main.py').exists() or (APP_DIR.parent / 'main.py').exists()
         })
 
@@ -805,16 +756,18 @@ def get_score():
 
 @app.route('/auto_scores')
 def get_auto_scores():
-    """Get AI-detected shot scores from the pipeline."""
-    try:
-        analytics_dir = Path(app.config['PROCESSED_FOLDER']) / 'analytics'
-        scores_path   = analytics_dir / 'scores.json'
-        if scores_path.exists():
-            with open(scores_path, 'r') as f:
-                return jsonify(json.load(f))
-    except Exception as e:
-        print(f"Error reading auto-scores: {e}")
-    return jsonify({'team_0': 0, 'team_1': 0, 'shot_events': [], 'total_shots': 0})
+    """Made shots per team, as counted by the pipeline."""
+    with state_lock:
+        files = processing_state['results']
+    made = reports.shots(files.get('shots_json'), files.get('scores_json'))
+    if made is None:
+        return jsonify({'available': False})
+    return jsonify({
+        'available':   True,
+        'team_0':      sum(s['team'] == 0 for s in made),
+        'team_1':      sum(s['team'] == 1 for s in made),
+        'total_shots': len(made),
+    })
 
 
 @app.route('/results')
@@ -823,8 +776,7 @@ def get_results():
         return jsonify(processing_state['results'])
 
 
-@app.route('/models')
-def get_models():
+def find_models():
     """List every .pt model file found in the project (root, models/, models/weights/)."""
     models = []
     seen   = set()
@@ -839,7 +791,7 @@ def get_models():
         if not d.exists():
             continue
         for f in sorted(d.iterdir()):
-            if f.suffix == '.pt' and 'court_kp' not in f.name and str(f) not in seen:
+            if f.suffix == '.pt' and not f.name.startswith(('court_kp', 'osnet')) and str(f) not in seen:
                 seen.add(str(f))
                 models.append({
                     'name':     f.stem,
@@ -848,7 +800,12 @@ def get_models():
                     'size_mb':  round(f.stat().st_size / (1024 * 1024), 1)
                 })
 
-    return jsonify(models)
+    return models
+
+
+@app.route('/models')
+def get_models():
+    return jsonify(find_models())
 
 
 @app.route('/video/<video_type>')
@@ -860,7 +817,6 @@ def get_video(video_type):
         'tracking':   results.get('tracking_video'),
         'possession': results.get('possession_video'),
         'landmarks':  results.get('landmarks_video'),
-        'topdown':    results.get('topdown_video'),
         'final':      results.get('final_video'),
     }
 
@@ -873,112 +829,33 @@ def get_video(video_type):
 
 @app.route('/analytics/<data_type>')
 def get_analytics(data_type):
+    """Results of the last analysis, or {'available': False} when there are none."""
     with state_lock:
-        results = processing_state['results']
+        files = processing_state['results']
 
-    file_map = {
-        'distance':   results.get('distance_csv'),
-        'speed':      results.get('speed_csv'),
-        'possession': results.get('possession_json'),
-        'shots':      results.get('shots_json'),
-        'landmarks':  results.get('landmarks_json'),
-        'homography': results.get('homography_json'),
-    }
+    if data_type == 'possession':
+        data = reports.possession(files.get('possession_json'))
+    elif data_type == 'shots':
+        made = reports.shots(files.get('shots_json'), files.get('scores_json'))
+        data = None if made is None else {'made_shots': made}
+    elif data_type == 'landmarks':
+        data = reports.court(files.get('landmarks_json'))
+    elif data_type == 'player_stats':
+        found = reports.players(files.get('distance_csv'), files.get('speed_csv'),
+                                RUNS_DIR / 'analytics' / 'trajectories.json')
+        data = {'players': found} if found else None
+    elif data_type in ('distance', 'speed'):
+        path = files.get(f'{data_type}_csv')
+        if path and os.path.exists(path):
+            return send_file(path, mimetype='text/csv')
+        data = None
+    else:
+        return jsonify({'error': 'Unknown report'}), 404
 
-    file_path = file_map.get(data_type)
-    if file_path and os.path.exists(file_path):
-        if file_path.endswith('.json'):
-            with open(file_path, 'r') as f:
-                return jsonify(json.load(f))
-        else:
-            with open(file_path, 'r') as f:
-                return Response(f.read(), mimetype='text/csv')
-
-    demo_data = {
-        'possession': {'team_0_frames': 723, 'team_1_frames': 524, 'team_0_pct': 58.0, 'team_1_pct': 42.0},
-        'shots': {'made_shots': [
-            {'shot': 1, 'frames': '120-145', 'confidence': 0.92},
-            {'shot': 2, 'frames': '380-405', 'confidence': 0.88},
-            {'shot': 3, 'frames': '720-745', 'confidence': 0.95},
-            {'shot': 4, 'frames': '980-1005', 'confidence': 0.90},
-        ]},
-        'landmarks':  {'keypoints_detected': 12, 'accuracy': 0.87},
-        'homography': {'matrix_valid': True, 'reprojection_error': 3.2},
-    }
-
-    return jsonify(demo_data.get(data_type, {}))
+    return jsonify({'available': True, **data} if data else {'available': False})
 
 
-@app.route('/analytics/player_stats')
-def get_player_stats():
-    """Return per-player distance, speed, and team as JSON for the webapp dashboard."""
-    try:
-        analytics_dir = Path(app.config['PROCESSED_FOLDER']) / 'analytics'
-
-        # ── Load distance CSV ──────────────────────────────────────────────
-        dist_path = analytics_dir / 'distance_report.csv'
-        dist_map = {}
-        if dist_path.exists():
-            import csv as _csv
-            with dist_path.open(newline='', encoding='utf-8') as f:
-                for row in _csv.DictReader(f):
-                    pid = row.get('player_id', '').strip()
-                    if pid:
-                        dist_map[pid] = row
-
-        # ── Load speed CSV ─────────────────────────────────────────────────
-        speed_path = analytics_dir / 'speed_report.csv'
-        speed_map = {}
-        if speed_path.exists():
-            import csv as _csv
-            with speed_path.open(newline='', encoding='utf-8') as f:
-                for row in _csv.DictReader(f):
-                    pid = row.get('player_id', '').strip()
-                    if pid:
-                        speed_map[pid] = row
-
-        # ── Load team assignments from trajectories ────────────────────────
-        from collections import Counter
-        team_map = {}
-        runs_base = APP_DIR.parent / 'runs' / 'bot-sort tracking' / 'analytics' / 'trajectories.json'
-        if not runs_base.exists():
-            runs_base = APP_DIR / 'runs' / 'bot-sort tracking' / 'analytics' / 'trajectories.json'
-        if runs_base.exists():
-            with open(runs_base, 'r', encoding='utf-8') as f:
-                traj = json.load(f)
-            for pid, recs in traj.get('players', {}).items():
-                teams = [r.get('team') for r in recs if r.get('team')]
-                if teams:
-                    team_map[pid] = Counter(teams).most_common(1)[0][0]
-
-        # ── Merge ──────────────────────────────────────────────────────────
-        all_ids = sorted(set(list(dist_map.keys()) + list(speed_map.keys())),
-                         key=lambda x: int(x) if x.isdigit() else x)
-        players = []
-        for pid in all_ids:
-            d_row = dist_map.get(pid, {})
-            s_row = speed_map.get(pid, {})
-            dist_val = d_row.get('total_distance_m') or d_row.get('total_distance_px') or '0'
-            speed_val = s_row.get('avg_speed_m_s') or s_row.get('avg_speed_px_s') or '0'
-            unit_d = 'm' if d_row.get('total_distance_m') else 'px'
-            unit_s = 'm/s' if s_row.get('avg_speed_m_s') else 'px/s'
-            players.append({
-                'id': pid,
-                'team': team_map.get(pid, '—'),
-                'distance': f"{float(dist_val):.1f}",
-                'distance_unit': unit_d,
-                'speed': f"{float(speed_val):.2f}",
-                'speed_unit': unit_s,
-            })
-
-        return jsonify({'players': players})
-
-    except Exception as e:
-        print(f'player_stats error: {e}')
-        return jsonify({'players': []})
-
-
-
+@app.route('/reset', methods=['POST'])
 def reset_all():
     with state_lock:
         processing_state.update({
@@ -987,6 +864,7 @@ def reset_all():
             'current_step':   '',
             'video_path':     None,
             'results':        {},
+            'error':          None,
             'score':          {'team_0': 0, 'team_1': 0},
             'logs':           [],
             'selected_model': None,
@@ -1010,4 +888,5 @@ if __name__ == '__main__':
     print("🌐 Open http://localhost:5000 in your browser")
     print("=" * 60)
 
-    app.run(debug=True, host='0.0.0.0', port=5000, threaded=True)
+    # Local only: there is no login, so do not expose it to a network.
+    app.run(host='127.0.0.1', port=5000, threaded=True)
